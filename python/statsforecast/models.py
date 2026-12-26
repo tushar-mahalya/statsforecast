@@ -1594,6 +1594,7 @@ class AutoTheta(_TS):
             m=self.season_length,
             model=self.model,
             decomposition_type=self.decomposition_type,
+            distribution=self.distribution,
             theta=self.theta,
         )
         res = forecast_theta(mod, h, level=level)

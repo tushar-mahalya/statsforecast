@@ -492,6 +492,8 @@ def auto_theta(
             theta=2.0,
             distribution=distribution,
         )
+    # the type may change to additive below, but only for this series
+    requested_decomposition_type = decomposition_type
     # seasonal decomposition if needed
     decompose = False
     # seasonal test
@@ -560,6 +562,7 @@ def auto_theta(
         model["decompose"] = decompose
         model["decomposition_type"] = decomposition_type
         model["seas_forecast"] = dict(seas_forecast)
+    model["requested_decomposition_type"] = requested_decomposition_type
     return model
 
 
@@ -576,4 +579,9 @@ def forward_theta(fitted_model, y):
         initial_smoothed=initial_smoothed,
         alpha=alpha,
         theta=theta,
+        # models pickled by older versions may not have these
+        decomposition_type=fitted_model.get(
+            "requested_decomposition_type", "multiplicative"
+        ),
+        distribution=fitted_model.get("distribution", "normal"),
     )

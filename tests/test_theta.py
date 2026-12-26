@@ -3,6 +3,7 @@ import math
 import numpy as np
 import pytest
 from statsforecast._lib import theta as _theta
+from statsforecast.models import AutoTheta
 from statsforecast.theta import (
     auto_theta,
     compute_pi_samples,
@@ -552,3 +553,67 @@ def test_theta_pi_stays_centered_for_static_models():
         # above 0.05 indicates the simulation has drifted off the point forecast.
         drift = float(np.abs(samples.mean(axis=1) - mean).max())
         assert drift < 0.05, f"{mtype} PI drifted from the point forecast by {drift:.3f}"
+
+
+@pytest.mark.parametrize("distribution", ["normal", "laplace", "t", "skew-normal", "ged"])
+def test_autotheta_forecast_uses_distribution(distribution):
+    """forecast() must give the same intervals as fit().predict()."""
+    model = AutoTheta(season_length=12, distribution=distribution)
+    expected = model.fit(ap).predict(h=12, level=[80, 95])
+    actual = model.forecast(ap, h=12, level=[80, 95])
+    assert actual.keys() == expected.keys()
+    for key in expected:
+        np.testing.assert_allclose(actual[key], expected[key], err_msg=key)
+
+
+@pytest.mark.parametrize("distribution", ["normal", "laplace"])
+@pytest.mark.parametrize("decomposition_type", ["multiplicative", "additive"])
+def test_autotheta_forward_keeps_configuration(decomposition_type, distribution):
+    """forward() on the training series must match predict()."""
+    model = AutoTheta(
+        season_length=12,
+        decomposition_type=decomposition_type,
+        distribution=distribution,
+    )
+    expected = model.fit(ap).predict(h=12, level=[80, 95])
+    actual = model.forward(ap, h=12, level=[80, 95])
+    assert actual.keys() == expected.keys()
+    for key in expected:
+        np.testing.assert_allclose(actual[key], expected[key], err_msg=key)
+
+
+@pytest.mark.parametrize("distribution", ["t", "skew-normal", "ged"])
+def test_forward_theta_keeps_shape_distribution(distribution):
+    """The distributions with a shape parameter re-estimate it on the new series."""
+    res = auto_theta(ap, m=12, model="STM", distribution=distribution)
+    assert forward_theta(res, ap)["distribution"] == distribution
+
+
+def test_forward_theta_keeps_decomposition_type_of_non_seasonal_fit():
+    """A series that wasn't decomposed must not reset the type for the next one."""
+    trend = np.arange(1, 61, dtype=np.float64)
+    trend += np.random.default_rng(0).normal(size=60)
+    res = auto_theta(trend, m=12, model="STM", decomposition_type="additive")
+    assert not res.get("decompose", False)
+    res_ap = forward_theta(res, ap)
+    assert res_ap["decompose"]
+    assert res_ap["decomposition_type"] == "additive"
+
+
+def test_forward_theta_does_not_keep_additive_fallback():
+    """Falling back to additive for a series with a zero must not affect the next one."""
+    y = ap.copy()
+    y[70] = 0
+    res = auto_theta(y, m=12, model="STM")
+    assert res["decomposition_type"] == "additive"
+    assert forward_theta(res, ap)["decomposition_type"] == "multiplicative"
+
+
+def test_forward_theta_supports_models_without_configuration():
+    """Models pickled by older versions don't have the configuration."""
+    res = auto_theta(ap, m=12, model="STM")
+    expected = forward_theta(res, ap)
+    del res["requested_decomposition_type"], res["distribution"]
+    actual = forward_theta(res, ap)
+    assert actual["decomposition_type"] == "multiplicative"
+    np.testing.assert_allclose(actual["residuals"], expected["residuals"])
